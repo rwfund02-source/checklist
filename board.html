@@ -293,9 +293,35 @@ a { color: var(--link); }
   .view-title { font-size: 19px; }
 }
 @media (min-width: 901px) { .scrim { display: none !important; } }
+
+/* ── 로그인 화면 ── */
+#auth-gate { position:fixed; inset:0; z-index:9999; display:none; align-items:center; justify-content:center;
+  background:var(--bg,#f7f7f5); padding:24px; }
+#auth-gate.show { display:flex; }
+#auth-gate .auth-card { width:100%; max-width:340px; text-align:center; background:var(--surface,#fff);
+  border:0.5px solid var(--border-md,rgba(0,0,0,.15)); border-radius:14px; padding:28px 22px; }
+#auth-gate h2 { font-size:18px; font-weight:600; margin:0 0 6px; color:var(--text,#1a1a1a); }
+#auth-gate p { font-size:13px; color:var(--text-muted,#666); margin:0 0 18px; line-height:1.5; word-break:keep-all; }
+#auth-gate .auth-btn { width:100%; padding:11px 14px; border-radius:10px; font-size:14px; cursor:pointer;
+  border:0.5px solid var(--border-md,rgba(0,0,0,.15)); background:var(--text,#1a1a1a); color:var(--bg,#fff); font-weight:500; }
+#auth-gate .auth-btn.sub { margin-top:8px; background:transparent; color:var(--text-muted,#666); }
+#auth-gate .auth-err { color:#c0392b; font-size:12px; margin-top:12px; min-height:16px; word-break:break-all; }
+.logout-btn { font-size:12px; color:var(--text-muted,#666); background:none; cursor:pointer; white-space:nowrap;
+  padding:3px 9px; border-radius:20px; border:0.5px solid var(--border-md,rgba(0,0,0,.15)); }
+.logout-btn:hover { color:var(--text,#1a1a1a); }
 </style>
 </head>
 <body>
+<div id="auth-gate">
+  <div class="auth-card">
+    <h2>로그인이 필요합니다</h2>
+    <p id="auth-msg">본인 Google 계정으로 로그인해야<br>내용을 보고 수정할 수 있어요.</p>
+    <button class="auth-btn" id="auth-login-btn" onclick="authLogin()">Google로 로그인</button>
+    <button class="auth-btn sub" id="auth-switch-btn" onclick="authLogout()" style="display:none">다른 계정으로 로그인</button>
+    <div class="auth-err" id="auth-err"></div>
+  </div>
+</div>
+
 
 <div class="topbar">
   <button class="menu-btn" onclick="toggleSidebar()">☰</button>
@@ -306,6 +332,7 @@ a { color: var(--link); }
   </div>
   <div class="topbar-right">
     <a class="nav-link" href="index.html">체크리스트</a>
+    <button class="logout-btn" id="logout-btn" onclick="authLogout()" style="display:none">로그아웃</button>
     <div class="status-dot" id="status-dot" title="연결 상태"></div>
   </div>
 </div>
@@ -374,6 +401,7 @@ a { color: var(--link); }
 
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script>
 /* ══════════════════════════════════════
    Firebase — 체크리스트와 같은 프로젝트,
@@ -389,6 +417,59 @@ const firebaseConfig = {
 };
 firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
+
+/* ══════════════════════════════════════
+   로그인 (Firebase Auth · Google)
+   실제 접근 제한은 Firestore 보안 규칙에서 함
+   ══════════════════════════════════════ */
+const auth = firebase.auth();
+auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+let __syncStarted = false;
+
+function showGate(msg, err, signedIn) {
+  if (msg) document.getElementById('auth-msg').innerHTML = msg;
+  document.getElementById('auth-err').textContent = err || '';
+  document.getElementById('auth-switch-btn').style.display = signedIn ? 'block' : 'none';
+  document.getElementById('auth-login-btn').style.display = signedIn ? 'none' : 'block';
+  document.getElementById('auth-gate').classList.add('show');
+}
+function hideGate() { document.getElementById('auth-gate').classList.remove('show'); }
+
+function authLogin() {
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  document.getElementById('auth-err').textContent = '';
+  auth.signInWithPopup(provider).catch(e => {
+    if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) {
+      auth.signInWithRedirect(provider);
+    } else if (e && e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
+      document.getElementById('auth-err').textContent = '로그인 실패: ' + (e.code || e.message);
+    }
+  });
+}
+function authLogout() {
+  auth.signOut().then(() => location.reload());
+}
+// 데이터 읽기가 권한 거부되면 호출
+function onDenied(err) {
+  if (err && err.code === 'permission-denied') {
+    const u = auth.currentUser;
+    showGate('<b>' + (u ? u.email : '') + '</b><br>이 계정은 접근 권한이 없습니다.', '', true);
+    return true;
+  }
+  return false;
+}
+auth.getRedirectResult().catch(e => {
+  document.getElementById('auth-err').textContent = '로그인 실패: ' + (e.code || e.message);
+});
+auth.onAuthStateChanged(user => {
+  if (!user) { showGate(null, '', false); return; }
+  hideGate();
+  const lb = document.getElementById('logout-btn');
+  if (lb) { lb.style.display = ''; lb.title = user.email + ' 로그아웃'; }
+  if (!__syncStarted) { __syncStarted = true; startSync(); }
+});
+
 const NODES = db.collection('board_nodes');
 const POSTS = db.collection('board_posts');
 const IMAGES = db.collection('board_images');
@@ -1204,19 +1285,21 @@ function render() {
 /* ══════════════════════════════════════
    구독
    ══════════════════════════════════════ */
-NODES.onSnapshot(snap => {
-  state.nodes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  state.nodesLoaded = true;
-  setStatus(true);
-  render();
-}, err => { console.error(err); setStatus(false); });
+function startSync() {
+  NODES.onSnapshot(snap => {
+    state.nodes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    state.nodesLoaded = true;
+    setStatus(true);
+    render();
+  }, err => { console.error(err); setStatus(false); onDenied(err); });
 
-POSTS.orderBy('createdAt', 'desc').limit(3000).onSnapshot(snap => {
-  state.posts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  state.postsLoaded = true;
-  setStatus(true);
-  render();
-}, err => { console.error(err); setStatus(false); });
+  POSTS.orderBy('createdAt', 'desc').limit(3000).onSnapshot(snap => {
+    state.posts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    state.postsLoaded = true;
+    setStatus(true);
+    render();
+  }, err => { console.error(err); setStatus(false); onDenied(err); });
+}
 
 /* ══════════════════════════════════════
    입력 이벤트
