@@ -409,7 +409,7 @@ a { color: var(--link); }
    ══════════════════════════════════════ */
 const firebaseConfig = {
   apiKey: "AIzaSyDMg-MOtRaCGjxUV_D5HsViC1-QIz0cbfc",
-  authDomain: "my-checklist-1d462.firebaseapp.com",
+  authDomain: "rwfund02-source.github.io",   // 로그인 도우미를 같은 주소에 둠 (홈 화면 앱 로그인용)
   projectId: "my-checklist-1d462",
   storageBucket: "my-checklist-1d462.firebasestorage.app",
   messagingSenderId: "317489669655",
@@ -449,11 +449,16 @@ function openExternal() {
   document.getElementById('auth-err').textContent =
     '주소를 복사했어요. Safari를 열고 주소창에 붙여넣어 주세요. (오른쪽 아래 ··· 메뉴 → "Safari로 열기"도 가능)';
 }
+// 홈 화면에 추가한 앱(주소창 없는 모드)인지
+const STANDALONE = window.navigator.standalone === true ||
+  (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
 function authLogin() {
   if (IN_APP) { openExternal(); return; }
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   document.getElementById('auth-err').textContent = '';
+  // 홈 화면 앱에서는 팝업 결과가 앱으로 돌아오지 않으므로 페이지 이동 방식 사용
+  if (STANDALONE) { auth.signInWithRedirect(provider); return; }
   // 모바일에서는 페이지 이동(redirect) 방식이 github.io에서 동작하지 않으므로 팝업만 사용
   auth.signInWithPopup(provider).catch(e => {
     const code = (e && e.code) || '';
